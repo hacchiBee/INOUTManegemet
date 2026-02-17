@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>作業記録システム（SVGアイコン・ローカル保存）</title>
+<style>
+  :root{
+    --frame:#6b6f75; --screen:#eef2f7; --ink:#222; --muted:#6b7280;
+    --blue1:#cfe8ff; --blue2:#bfe0ff;
+    --gray1:#eef1f4; --gray2:#e3e7ec;
+    --green1:#dff5d7; --green2:#cceec4;
+    --ok:#ffeb3b; --ok-d:#f5dd27;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:#e6e8ec; color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic",sans-serif;
+    min-height:100vh; display:flex; align-items:center; justify-content:center; padding:18px;
+  }
+
+  /* ■ スマホ外枠（1枚目と同テイスト） */
+  .device{
+    width:min(390px,94vw); border-radius:28px; background:var(--frame); padding:14px;
+    box-shadow:0 10px 22px rgba(0,0,0,.18);
+  }
+  .screen{
+    background:#fff; border-radius:18px; border:8px solid var(--screen);
+    padding:14px 14px 12px; position:relative; overflow:hidden;
+  }
+
+  /* ■ ヘッダ（左：部屋番号＋氏名／右：●●●） */
+  header{ display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
+  .roomline{ font-weight:800; letter-spacing:.3px; }
+  .name{ font-weight:700; font-size:13px; margin-left:6px; color:#374151; }
+  .dots{ color:#333; opacity:.85; letter-spacing:6px; font-weight:700; }
+
+  /* ■ 入室／退出／作業（作業は太字） */
+  .times{ display:grid; grid-template-columns:repeat(3,1fr); gap:8px; text-align:center; margin-bottom:8px; }
+  .t-label{ font-size:13px; color:var(--muted); font-weight:700; }
+  .t-val{ font-size:18px; margin-top:2px; font-weight:700; }
+  .t-val.bold{ font-weight:900; }
+
+  /* ■ 3×3タイル（上：青／中：灰／下：緑） */
+  .grid{ display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin:10px 0 12px; }
+  .tile{
+    position:relative; border-radius:12px; min-height:82px; padding:12px 10px 8px;
+    display:flex; align-items:center; justify-content:center; text-align:center; user-select:none; cursor:pointer;
+    border:1px solid rgba(0,0,0,.06); transition:transform .05s ease;
+  }
+  .tile:active{ transform:scale(.985) }
+  .blue{ background:linear-gradient(180deg,var(--blue1),var(--blue2)); }
+  .gray{ background:linear-gradient(180deg,var(--gray1),var(--gray2)); }
+  .green{ background:linear-gradient(180deg,var(--green1),var(--green2)); }
+
+  /* SVG の見栄えを統一（線画アイコン） */
+  .tile svg{ width:36px; height:36px; }
+  .tile svg *{ vector-effect:non-scaling-stroke; }
+  .line{ fill:none; stroke:#1f2937; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .fill{ fill:#1f2937; }
+
+  /* タイル右下のバッジ（現在分） */
+  .badge{
+    position:absolute; right:8px; bottom:6px; font-size:13px; font-weight:800; color:#374151;
+    background:rgba(255,255,255,.92); padding:1px 8px; border-radius:8px; border:1px solid rgba(0,0,0,.06);
+  }
+
+  /* ■ 下段：合計／OK */
+  .footer{ display:grid; grid-template-columns:1fr 110px; gap:10px; align-items:center; }
+  .sum{
+    background:#fff; border-radius:10px; border:2px solid var(--screen);
+    padding:8px 10px; font-weight:900;
+  }
+  .sum small{ font-weight:700; color:var(--muted); margin-right:6px; }
+  .ok{
+    border:none; border-radius:10px; padding:10px; font-size:22px; font-weight:900;
+    background:#d7d7d7; color:#777; cursor:not-allowed; box-shadow:inset 0 -3px 0 #c9c9c9; transition:transform .04s;
+  }
+  .ok.enabled{ background:var(--ok); color:#000; cursor:pointer; box-shadow:inset 0 -3px 0 var(--ok-d); }
+  .ok.enabled:active{ transform:translateY(1px) }
+  .hint{ color:#9aa0a6; font-size:12px; text-align:center; margin-top:6px; }
+
+  /* ■ 登録完了オーバーレイ */
+  .done{
+    position:absolute; inset:0; background:rgba(255,255,255,.98); display:none;
+    align-items:center; justify-content:center; flex-direction:column; padding:18px;
+  }
+  .done.show{ display:flex; }
+  .done h2{ margin:0 0 8px; font-size:24px; }
+  .done .detail{ font-size:14px; color:#374151; margin:8px 0 16px; text-align:left; width:100%; max-width:300px; line-height:1.6; }
+  .btn{ padding:10px 14px; border-radius:10px; border:1px solid #ddd; background:#fff; font-weight:700; }
+</style>
+</head>
+<body>
+  <div class="device">
+    <div class="screen">
+      <!-- ヘッダ -->
+      <header>
+        <div class="roomline">部屋番号 <span id="room">○○○</span><span class="name" id="name"></span></div>
+        <div class="dots">○ ○ ○</div>
+      </header>
+
+      <!-- 入室 / 退出 / 作業 -->
+      <div class="times">
+        <div>
+          <div class="t-label">入室</div>
+          <div class="t-val" id="enter">--:--</div>
+        </div>
+        <div>
+          <div class="t-label">退出</div>
+          <div class="t-val" id="exit">--:--</div>
+        </div>
+        <div>
+          <div class="t-label">作業</div>
+          <div class="t-val bold" id="work">00:00</div>
+        </div>
+      </div>
+
+      <!-- 3×3 タイル（SVG） -->
+      <div class="grid" id="grid"></div>
+
+      <!-- 合計 / OK -->
+      <div class="footer">
+        <div class="sum"><small id="pair">0/0</small> 分</div>
+        <button id="ok" class="ok" disabled>OK</button>
+      </div>
+
+      <div class="hint">タイル：タップで+1分 ／ 長押しで1分取り消し</div>
+
+      <!-- 登録完了 -->
+      <div id="done" class="done" role="dialog" aria-modal="true">
+        <h2>登録完了</h2>
+        <div class="detail" id="doneDetail"></div>
+        <button class="btn" id="doneClose">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+/* ================================
+   1) テスト用マスタ（cid → 部屋 & 氏名）
+================================ */
+const CUSTOMERS = {
+  "101": { room: "101", name: "木村 匠" }
+};
+
+/* ================================
+   2) URLパラメータ（NFCタグから供給）
+      - cid   : 顧客ID
+      - inout : 入室=1 / 退出=0
+================================ */
+const qs = new URLSearchParams(location.search);
+const cidParam = qs.get("cid");
+const inoutParam = qs.get("inout"); // "1" | "0"
+
+/* 顧客IDごとの保存領域（LocalStorage） */
+const LAST_CID_KEY = "workLog_svgV1:lastCid";
+const currentCid = cidParam || localStorage.getItem(LAST_CID_KEY) || "101";
+localStorage.setItem(LAST_CID_KEY, currentCid);
+const STORAGE_KEY = `workLog_svgV1:${currentCid}`;
+
+/* 初期データ（DBなし・端末内のみ） */
+let log = load() || {
+  cid: currentCid, room: "", name: "",
+  enterTime: null, exitTime: null,
+  tasks: {}, finalized: false
+};
+
+/* 顧客ID → 部屋/氏名を反映 */
+if (CUSTOMERS[currentCid]) {
+  log.room = CUSTOMERS[currentCid].room;
+  log.name = CUSTOMERS[currentCid].name;
+}
+
+/* 入室/退出の処理（URLが与えられたときだけ更新） */
+if (inoutParam === "1") { // 入室
+  log.enterTime = new Date().toISOString();
+  log.exitTime = null;
+  log.finalized = false;
+  log.tasks = {}; // 0分に初期化
+}
+if (inoutParam === "0") { // 退出
+  log.exitTime = new Date().toISOString();
+  log.finalized = false;
+}
+
+/* ================================
+   3) SVGアイコン（インライン／OS非依存）
+   線画で軽量。9種。
+================================ */
+const ICONS = {
+  medical: `<svg viewBox="0 0 24 24" aria-hidden="true">
+    <g class="line">
+      <path d="M12 3v10M8 8h8"></path>
+      <circle cx="12" cy="17" r="3"></circle>
+    </g>
+  </svg>`,
+  bedA: `<svg viewBox="0 0 24 24" aria-hidden="true">
+    <g class="line">
+      <rect x="3" y="11" width="18" height="5" rx="1.5"></rect>
+      <rect x="4" y="8" width="6" height="3" rx="1"></rect>
+      <path d="M3 18v2M21 18v2"></path>
+    </g>
+  </svg>`,
+  toilet: `<svg viewBox="0 0 24 24" aria-hidden="true">
+    <g class="line">
+      <path d="M6 4h8v3H6zM14 7l1 6a5 5 0 0 1-5 5H7"></path>
+      <path d="M5 18h9"></path>
+    </g>
+  </svg>`,
+  broom: `<svg viewBox="0 0 24 24" aria-hidden="true">
+    <g class="line">
+      <path d="M4 20c1.5-4 4.5-6 9-6"></path>
+      <path d="M13 14l6-10"></path>
+      <path d="M18 5l2 1"></path>
+    </g>
+  </svg>`,
+  bedB: `<svg viewBox="0 0 24 24" aria-hidden="true">
+    <g class="line">
+      <rect x="3" y="12" width="18" height="4" rx="1.5"></rect>
+      <rect x="10" y="9" width="6" height="3" rx="1"></rect>
+      <path d="M3 16v3M21 16v3"></path>
+    </g>
+  </svg>`,
+  sink: `<svg viewBox="0 0 24 24" aria-hidden="true">
+    <g class="line">
+      <path d="M6 12h12"></path>
+      <path d="M8 12a4 4 0 0 1 8 0"></path>
+      <rect x="7" y="12" width="10" height="3" rx="1"></rect>
+      <path d="M10 15v2h4v-2"></path>
+    </g>
+  </svg>`,
+  bottle: `<svg viewBox="0 0 24 24" aria-hidden="true">
+    <g class="line">
+      <rect x="9" y="3" width="6" height="3" rx="1"></rect>
+      <path d="M10 6h4l1 3v8a3 3 0 0 1-3 3h0a3 3 0 0 1-3-3V9z"></path>
+    </g>
+  </svg>`,
+  brush: `<svg viewBox="0 0 24 24" aria-hidden="true">
+    <g class="line">
+      <path d="M4 18c1.5 0 2.5-.7 3.5-2L18 5l2 2L9.5 18C8.5 19.3 7.5 20 6 20H4z"></path>
+      <path d="M16 7l2 2"></path>
+    </g>
+  </svg>`,
+  shower: `<svg viewBox="0 0 24 24" aria-hidden="true">
+    <g class="line">
+      <path d="M8 10a6 6 0 0 1 12 0"></path>
+      <path d="M20 10h-6"></path>
+      <path d="M10 14v2M13 15v2M16 14v2M19 15v2"></path>
+    </g>
+  </svg>`
+};
+
+/* ================================
+   4) タイル定義（上：青／中：灰／下：緑）
+   0分スタート、1タップ=+1分（長押し=−1分）
+================================ */
+const TASKS = [
+  // Row1 (blue)
+  {id:"medical",   icon:ICONS.medical, color:"blue",  label:"診療/バイタル"},
+  {id:"bed-a",     icon:ICONS.bedA,    color:"blue",  label:"ベッドケア"},
+  {id:"toilet",    icon:ICONS.toilet,  color:"blue",  label:"排泄介助"},
+  // Row2 (gray)
+  {id:"clean",     icon:ICONS.broom,   color:"gray",  label:"清掃/整頓"},
+  {id:"posture",   icon:ICONS.bedB,    color:"gray",  label:"体位変換"},
+  {id:"bathprep",  icon:ICONS.sink,    color:"gray",  label:"入浴準備"},
+  // Row3 (green)
+  {id:"supply",    icon:ICONS.bottle,  color:"green", label:"物品補充"},
+  {id:"oral",      icon:ICONS.brush,   color:"green", label:"口腔ケア"},
+  {id:"shower",    icon:ICONS.shower,  color:"green", label:"シャワー介助"}
+];
+
+/* タスクを 0 分で初期化（初回のみ） */
+TASKS.forEach(t=>{ if (log.tasks[t.id] == null) log.tasks[t.id] = 0; });
+save();
+
+/* ===== ユーティリティ ===== */
+const pad=n=> String(n).padStart(2,"0");
+const fmtHM=s=> !s ? "--:--" : (d=> `${pad(d.getHours())}:${pad(d.getMinutes())}`)(new Date(s));
+const diffMin=(a,b)=> (!a||!b) ? 0 : Math.max(0, Math.floor((new Date(b)-new Date(a))/60000));
+const fmtDur=min=>{ min=Math.max(0,Number(min)||0); return `${pad(Math.floor(min/60))}:${pad(min%60)}`; };
+
+/* ===== DOM ===== */
+const elRoom  = document.getElementById("room");
+const elName  = document.getElementById("name");
+const elEnter = document.getElementById("enter");
+const elExit  = document.getElementById("exit");
+const elWork  = document.getElementById("work");
+const elGrid  = document.getElementById("grid");
+const elPair  = document.getElementById("pair");
+const elOK    = document.getElementById("ok");
+const elDone  = document.getElementById("done");
+const elDoneDetail = document.getElementById("doneDetail");
+const elDoneClose = document.getElementById("doneClose");
+
+/* ===== 画面描画 ===== */
+function render(){
+  // ヘッダ
+  elRoom.textContent = log.room || "○○○";
+  elName.textContent = log.name ? ` ${log.name}` : "";
+
+  // 入退室
+  elEnter.textContent = fmtHM(log.enterTime);
+  elExit.textContent  = fmtHM(log.exitTime);
+
+  // 分母（入退差分）
+  const target = diffMin(log.enterTime, log.exitTime);
+  elWork.textContent = fmtDur(target);
+
+  // 分子（タイル合計）
+  const total = Object.values(log.tasks).reduce((a,b)=>a+(Number(b)||0),0);
+  elPair.textContent = `${total}/${target}`;
+
+  // OK の有効化条件：分母>0 && 分子=分母
+  const canOK = (target > 0 && total === target);
+  elOK.disabled = !canOK;
+  elOK.classList.toggle("enabled", canOK);
+
+  // 3×3タイル（SVG埋め込み）
+  elGrid.innerHTML = "";
+  TASKS.forEach(t=>{
+    const tile = document.createElement("div");
+    tile.className = `tile ${t.color}`;
+    tile.innerHTML = `
+      ${t.icon}
+      <div class="badge">${log.tasks[t.id]||0}分</div>
+    `;
+    // 1タップ = +1分
+    tile.addEventListener("click", ()=>{
+      log.tasks[t.id] = (log.tasks[t.id]||0) + 1;
+      save(); render();
+    });
+    // 長押し = −1分（最低0）
+    addLongPress(tile, ()=>{
+      log.tasks[t.id] = Math.max(0,(log.tasks[t.id]||0) - 1);
+      save(); render();
+    });
+    elGrid.appendChild(tile);
+  });
+
+  // 確定済みなら再訪時に完了画面を復帰表示（任意）
+  if (log.finalized) showDone(false);
+}
+
+/* 長押し（約520ms） */
+function addLongPress(el, handler){
+  let timer=null, fired=false;
+  const start=()=>{ fired=false; timer=setTimeout(()=>{ fired=true; handler(); },520); };
+  const cancel=()=>{ if(timer){ clearTimeout(timer); timer=null; } };
+  el.addEventListener("touchstart", start);
+  el.addEventListener("mousedown",  start);
+  ["touchend","touchmove","touchcancel","mouseup","mouseleave"].forEach(evt=> el.addEventListener(evt, cancel));
+  el.addEventListener("click", e=>{ if(fired) e.stopPropagation(); }, true);
+}
+
+/* OK 押下 → 登録完了表示 */
+elOK.addEventListener("click", ()=>{
+  if (elOK.disabled) return;
+  log.finalized = true;
+  save();
+  showDone(true);
+});
+
+/* 登録完了オーバーレイ */
+function showDone(){
+  const target = diffMin(log.enterTime, log.exitTime);
+  const total  = Object.values(log.tasks).reduce((a,b)=>a+(Number(b)||0),0);
+  const list = Object.entries(log.tasks)
+    .filter(([,m])=> (Number(m)||0)>0)
+    .map(([id,m])=>{
+      const t = TASKS.find(x=>x.id===id);
+      return `・${t ? t.label : id}：${m}分`;
+    }).join("<br>");
+  elDoneDetail.innerHTML = `
+    部屋：${log.room || "—"}　氏名：${log.name || "—"}<br>
+    入室：${fmtHM(log.enterTime)}　退出：${fmtHM(log.exitTime)}<br>
+    作業：${total}/${target} 分<br><br>${list || "（内訳なし）"}
+  `;
+  elDone.classList.add("show");
+}
+elDoneClose.addEventListener("click", ()=>{ elDone.classList.remove("show"); });
+
+/* 保存/読込 */
+function save(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(log)); }
+function load(){ try{ return JSON.parse(localStorage.getItem(STORAGE_KEY)); }catch(e){ return null; } }
+
+/* 初回描画 */
+render();
+</script>
+</body>
+</html>
